@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The learning bridge keeper</title>
+<meta name="claude:search" content="A step-by-step lecture demo of reinforcement learning with a table. A bridge keeper at a movable bridge decides for each boat whether to open now or wait five minutes, depending on how busy the road is. You click through one boat at a time and see the try, the cost of each step, the look back at the end and how one number in the table is adjusted. Also known as a tabular Monte Carlo control example or Q-table demo.">
+<style>
+/* Plan: the white TU Delft slide look. Black text, cyan accent, grey panels. Two columns: the bridge and what happened on the left, the table and the explanation on the right. */
+:root{
+  --bg:#ffffff; --ink:#101820; --muted:#5a6772; --panel:#f2f4f6; --line:#d6dce1;
+  --accent:#00a6d6; --accent-ink:#00779b; --accent-soft:#dff3fa;
+  --quiet:#2f8f5b; --busy:#c98500; --vbusy:#c5392f; --limit:#7a2e8e; --limit-soft:#f3e6f6;
+  --water:#cfe9f5; --road:#c9ced3; --deck:#8d969e; --car:#3d4852; --boat:#0c2340;
+  --chip-ink:#ffffff; --font:Arial, "Helvetica Neue", Helvetica, sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#10171e; --ink:#e9eef2; --muted:#9daab5; --panel:#18222c; --line:#2c3a47;
+  --accent:#35c1ea; --accent-ink:#6fd3f0; --accent-soft:#12303c;
+  --quiet:#5cc48e; --busy:#f0b23c; --vbusy:#f27c70; --limit:#cf93df; --limit-soft:#2c1c33;
+  --water:#173646; --road:#3a4652; --deck:#6a7783; --car:#d5dde3; --boat:#bfe6f5; --chip-ink:#10171e; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#10171e; --ink:#e9eef2; --muted:#9daab5; --panel:#18222c; --line:#2c3a47;
+  --accent:#35c1ea; --accent-ink:#6fd3f0; --accent-soft:#12303c;
+  --quiet:#5cc48e; --busy:#f0b23c; --vbusy:#f27c70; --limit:#cf93df; --limit-soft:#2c1c33;
+  --water:#173646; --road:#3a4652; --deck:#6a7783; --car:#d5dde3; --boat:#bfe6f5; --chip-ink:#10171e; color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:17px;line-height:1.4}
+h1,h2,p{margin:0}
+button{font:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.wrap{max-width:1320px;margin:0 auto;padding:18px 22px 26px;display:grid;gap:14px}
+.top{display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline;justify-content:space-between}
+.top h1{font-size:30px;line-height:1.15;text-wrap:balance}
+.top .count{color:var(--muted);font-variant-numeric:tabular-nums}
+.cols{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:22px;align-items:start}
+.col{display:grid;gap:12px;min-width:0}
+h2{font-size:17px;color:var(--accent-ink)}
+@media (max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}.top h1{font-size:24px}body{font-size:16px}}
+</style>
+<div class="wrap">
+<div class="top">
+  <h1>The bridge keeper: open now, or wait?</h1>
+  <div class="count" id="count">Boat 1 · the table rests on 0 boats</div>
+</div>
+
+<div class="cols">
+<div class="col">
+
+<style>
+.status{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;min-height:30px}
+.chip{display:inline-block;padding:2px 10px;border-radius:999px;font-weight:bold;color:var(--chip-ink);white-space:nowrap}
+.chip.s0{background:var(--quiet)}.chip.s1{background:var(--busy)}.chip.s2{background:var(--vbusy)}
+.cost{font-weight:bold;color:var(--accent-ink);white-space:nowrap}
+.cost.lim{color:var(--limit)}
+.scene{background:var(--panel);border-radius:8px;overflow:hidden}
+.scene svg{display:block;width:100%;height:auto}
+#boat{transition:transform .9s ease}
+.leaf{transition:opacity .4s}
+</style>
+<h2>At the bridge</h2>
+<div class="status" id="status"></div>
+<div class="scene">
+<svg viewBox="0 28 560 154" role="img" aria-label="Top view of a road crossing a canal over a movable bridge, with a boat and cars" id="svg">
+  <rect x="250" y="20" width="60" height="170" fill="var(--water)"/>
+  <rect x="0" y="82" width="560" height="46" fill="var(--road)"/>
+  <line x1="0" y1="105" x2="250" y2="105" stroke="var(--bg)" stroke-width="1.5" stroke-dasharray="9 8"/>
+  <line x1="310" y1="105" x2="560" y2="105" stroke="var(--bg)" stroke-width="1.5" stroke-dasharray="9 8"/>
+  <rect id="deck" class="leaf" x="250" y="82" width="60" height="46" fill="var(--deck)"/>
+  <g id="open" class="leaf" opacity="0">
+    <rect x="250" y="82" width="60" height="46" fill="var(--water)"/>
+    <rect x="250" y="82" width="11" height="46" fill="var(--deck)"/>
+    <rect x="299" y="82" width="11" height="46" fill="var(--deck)"/>
+    <rect x="241" y="80" width="4" height="50" fill="var(--vbusy)"/>
+    <rect x="315" y="80" width="4" height="50" fill="var(--vbusy)"/>
+  </g>
+  <g id="cars"></g>
+  <g id="boat" transform="translate(280 156)">
+    <path d="M-11 22 L-11 -10 Q-11 -24 0 -30 Q11 -24 11 -10 L11 22 Z" fill="var(--boat)"/>
+    <rect x="-6" y="2" width="12" height="13" rx="2" fill="var(--bg)" opacity=".85"/>
+  </g>
+  <text x="14" y="50" font-size="13" fill="var(--muted)" font-family="Arial, sans-serif">road</text>
+  <text x="318" y="174" font-size="13" fill="var(--muted)" font-family="Arial, sans-serif">canal</text>
+</svg>
+</div>
+
+<style>
+.log{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.log th{font-size:13px;font-weight:normal;color:var(--muted);text-align:left;padding:2px 8px 4px;border-bottom:1px solid var(--line)}
+.log td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.log th.num,.log td.num{text-align:right}
+.log tr.now td{background:var(--accent-soft)}
+.log tr.lim td{color:var(--limit)}
+.log .tag{display:block;font-size:13px;color:var(--muted)}
+.log tr.lim .tag{color:var(--limit)}
+.log .sum{font-weight:bold}
+.log .how{display:block;font-size:13px;color:var(--muted);font-weight:normal}
+.logwrap{overflow-x:auto}
+.empty{color:var(--muted);font-size:15px}
+</style>
+<h2>This boat, step by step</h2>
+<div class="logwrap">
+<table class="log">
+  <thead><tr><th>Time</th><th>Road traffic</th><th>What the keeper does</th><th class="num">Cost of this step</th><th class="num">Total from here</th></tr></thead>
+  <tbody id="log"></tbody>
+</table>
+</div>
+<p class="empty" id="logempty">Nothing has happened yet. Each look of the keeper gets a line here.</p>
+
+</div>
+<div class="col">
+
+<style>
+.qt{width:100%;border-collapse:separate;border-spacing:0 4px;font-variant-numeric:tabular-nums}
+.qt th{background:var(--accent);color:#fff;padding:6px 12px;text-align:center;font-size:16px}
+.qt thead th:first-child{text-align:left;border-radius:6px 0 0 6px}
+.qt thead th:last-child{border-radius:0 6px 6px 0}
+.qt tbody th{background:var(--panel);color:var(--ink);text-align:left;font-weight:bold;border-radius:6px 0 0 6px;border-left:6px solid transparent}
+.qt tbody tr.s0 th{border-left-color:var(--quiet)}.qt tbody tr.s1 th{border-left-color:var(--busy)}.qt tbody tr.s2 th{border-left-color:var(--vbusy)}
+.qt td{background:var(--panel);text-align:center;padding:4px 10px;position:relative}
+.qt td:last-child{border-radius:0 6px 6px 0}
+.qt tr.cur th,.qt tr.cur td{background:var(--accent-soft)}
+.qt .v{font-size:25px;line-height:1.1}
+.qt td.min .v{font-weight:bold}
+.qt td.min .v::after{content:"";display:block;height:4px;width:44px;margin:1px auto 0;border-radius:2px;background:var(--accent)}
+.qt .n{display:block;font-size:12.5px;color:var(--muted)}
+.qt .was{display:block;font-size:12.5px;color:var(--accent-ink);font-weight:bold}
+.qt td.pick{outline:3px solid var(--ink);outline-offset:-3px;border-radius:6px}
+.qt td.flash{animation:fl 1.2s ease}
+@keyframes fl{0%{background:var(--accent)}100%{background:var(--accent-soft)}}
+.key{font-size:14px;color:var(--muted);display:grid;gap:2px}
+.key b{color:var(--ink)}
+.key .lim{color:var(--limit)}
+.key .lim b{color:var(--limit)}
+.bar{display:inline-block;width:26px;height:4px;border-radius:2px;background:var(--accent);vertical-align:middle;margin-right:4px}
+</style>
+<h2>The keeper's table</h2>
+<table class="qt" aria-label="The keeper's table">
+  <thead><tr><th>Road traffic</th><th>Open now</th><th>Wait 5 min</th></tr></thead>
+  <tbody id="qt"></tbody>
+</table>
+<div class="key">
+  <span><b>A number:</b> the total waiting this choice leads to, for cars and boat, until the queue is gone. In veh·h; a waiting boat counts as 24 cars.</span>
+  <span><span class="bar"></span><b>Smallest in the row:</b> what the keeper does. Now and then the keeper tries the other.</span>
+  <span class="lim"><b>Limit:</b> after 15 min of waiting the bridge opens, whatever the table says.</span>
+</div>
+
+<style>
+.story{border-top:2px solid var(--ink);padding-top:10px;display:grid;gap:8px}
+.phases{display:flex;gap:6px;flex-wrap:wrap}
+.ph{padding:2px 12px;border-radius:999px;background:var(--panel);color:var(--muted);font-weight:bold;font-size:15px}
+.ph.on{background:var(--accent);color:#fff}
+#cap{font-size:18px;max-width:62ch}
+#cap b{font-weight:bold}
+#cap .lim{color:var(--limit);font-weight:bold}
+#math{font-size:22px;font-variant-numeric:tabular-nums;min-height:1.4em}
+#math .res{font-weight:bold;color:var(--accent-ink)}
+#gain{font-size:15px;color:var(--muted)}
+.ctlbar{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:10px 0 12px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between}
+.ctl{display:flex;flex-wrap:wrap;gap:8px}
+.ctl button{padding:9px 16px;border-radius:6px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.ctl button:hover{border-color:var(--accent)}
+.ctl button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.ctl button.main{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:bold;min-width:9.5em}
+.foot{font-size:13px;color:var(--muted);max-width:110ch}
+@media (max-width:900px){.qt .v{font-size:23px}}
+</style>
+<div class="story">
+  <div class="phases"><span class="ph" id="ph1">1 Try</span><span class="ph" id="ph2">2 Reward</span><span class="ph" id="ph3">3 Adjust</span></div>
+  <p id="cap" aria-live="polite"></p>
+  <div id="math"></div>
+</div>
+
+</div>
+</div>
+
+<div class="ctlbar">
+  <div class="ctl">
+    <button class="main" id="next" type="button">Next step</button>
+    <button id="finish" type="button">Finish this boat</button>
+    <button id="hundred" type="button">100 more boats</button>
+    <button id="reset" type="button">Start again</button>
+  </div>
+  <div id="gain"></div>
+</div>
+<p class="foot">Invented example. The cost of an opening follows the queue formula for a closure of five minutes with 300, 900 or 1,500 veh/h per direction and a capacity of 1,800 veh/h: about 3, 12 and 60 vehicle-hours, give or take a quarter. Between two looks the road traffic stays the same or moves one class, at random. The first boat is fixed; from the second boat on everything is drawn. The right arrow key also gives the next step.</p>
+</div>
+
+<script>
+"use strict";
+// ---- the example -------------------------------------------------------
+const S = ["Quiet", "Busy", "Very busy"], A = ["Open now", "Wait 5 min"];
+const OPEN = [3, 12, 60], WAIT = 2, MAXW = 3, EPS = 0.2;
+const T = [[.70, .30, 0], [.25, .50, .25], [0, .40, .60]], P0 = [.35, .40, .25];
+const Q0 = [[3, 8], [12, 18], [60, 70]], N0 = 3, ALWAYS_OPEN = 20.85;
+// the first boat is fixed, so that the lecture can be prepared
+const FIRST = { steps: [{ t: 0, s: 2, u: 0.11, a: 1, cost: 2 }, { t: 5, s: 1, u: 0.64, a: 0, cost: 13 }], forced: null };
+
+const pick = p => { let r = Math.random(), i = 0; while (i < p.length - 1 && r >= p[i]) { r -= p[i]; i++; } return i; };
+const openCost = s => Math.round(OPEN[s] * (0.75 + 0.5 * Math.random()));
+const argmin = row => (row[1] < row[0] ? 1 : 0);
+const fmt = x => String(Math.round(x * 100) / 100);
+const clone = o => JSON.parse(JSON.stringify(o));
+
+// One boat. The table does not change while the boat is at the bridge, so the whole
+// boat can be drawn at once and then shown step by step.
+function makeBoat(Q, n, fixed) {
+  const ep = { steps: [], forced: null, upd: [], total: 0 };
+  if (fixed) { ep.steps = clone(fixed.steps); ep.forced = clone(fixed.forced); }
+  else {
+    let s = pick(P0), w = 0;
+    for (;;) {
+      if (w === MAXW) { ep.forced = { t: 5 * w, s, cost: openCost(s) }; break; }
+      const u = Math.floor(Math.random() * 100) / 100;
+      const a = u < EPS ? (Math.random() < 0.5 ? 0 : 1) : argmin(Q[s]);
+      if (a === 0) { ep.steps.push({ t: 5 * w, s, u, a, cost: openCost(s) }); break; }
+      ep.steps.push({ t: 5 * w, s, u, a, cost: WAIT }); w++; s = pick(T[s]);
+    }
+  }
+  ep.steps.forEach(st => { st.greedy = argmin(Q[st.s]); st.explore = st.u < EPS; });
+  // look back from the last look to the first
+  const q = clone(Q), m = clone(n); let L = ep.forced ? ep.forced.cost : 0;
+  for (let i = ep.steps.length - 1; i >= 0; i--) {
+    const st = ep.steps[i], after = L; L += st.cost;
+    const before = argmin(q[st.s]), old = q[st.s][st.a]; m[st.s][st.a]++;
+    const neu = old + (L - old) / m[st.s][st.a]; q[st.s][st.a] = neu;
+    const now = argmin(q[st.s]);
+    ep.upd.push({ i, s: st.s, a: st.a, L, after, old, n: m[st.s][st.a], neu, changed: now !== before ? now : -1 });
+  }
+  ep.total = L;
+  return ep;
+}
+function sequence(ep) {
+  const seq = [];
+  ep.steps.forEach((_, i) => { seq.push({ k: "try", i }); seq.push({ k: "reward", i }); });
+  if (ep.forced) seq.push({ k: "forced" });
+  ep.upd.forEach((_, j) => seq.push({ k: "adjust", j }));
+  return seq;
+}
+
+// ---- state -------------------------------------------------------------
+let st;
+function fresh() {
+  const Q = clone(Q0), n = Q0.map(r => r.map(() => N0));
+  return { Q, n, boats: 0, ep: makeBoat(Q, n, FIRST), pos: 0, note: "", last: null };
+}
+function nextBoat() { st.ep = makeBoat(st.Q, st.n, null); st.pos = 0; st.note = ""; }
+function commit() { // the boat is finished: its adjustments become the table
+  st.ep.upd.forEach(u => { st.Q[u.s][u.a] = u.neu; st.n[u.s][u.a] = u.n; });
+  st.boats++; st.ep.done = true;
+}
+function step() {
+  const seq = sequence(st.ep);
+  if (st.ep.done) { nextBoat(); st.pos = 1; return; }
+  if (st.pos < seq.length) st.pos++;
+  if (st.pos === seq.length && !st.ep.done) commit();
+}
+function finish() { if (!st.ep.done) { st.pos = sequence(st.ep).length; commit(); } }
+function hundred() {
+  finish();
+  const before = st.Q.map(argmin); let sum = 0;
+  for (let k = 0; k < 100; k++) { const ep = makeBoat(st.Q, st.n, null); ep.upd.forEach(u => { st.Q[u.s][u.a] = u.neu; st.n[u.s][u.a] = u.n; }); sum += ep.total; st.boats++; }
+  const after = st.Q.map(argmin), ch = [];
+  after.forEach((a, s) => { if (a !== before[s]) ch.push(S[s].toLowerCase() + ": now " + A[a].toLowerCase()); });
+  st.last = { mean: sum / 100 }; st.ep = { idle: true, done: true, steps: [], upd: [], forced: null };
+  st.pos = 0;
+  st.note = "100 more boats have passed. " + (ch.length ? "The control rule changed (" + ch.join("; ") + "). " : "The control rule is the same as before. ") + "Next step brings the next boat.";
+}
+
+// ---- drawing -----------------------------------------------------------
+const $ = id => document.getElementById(id);
+function shown() { // the table as it stands at this step, and what is in view
+  const Q = clone(st.Q), n = clone(st.n), ep = st.ep, seq = ep.idle ? [] : sequence(ep);
+  const v = { Q, n, tries: 0, rewards: 0, forced: false, adj: 0, cur: null, was: null };
+  // a finished boat is already in the table: take it out again, then replay up to this step
+  if (ep.done && !ep.idle) for (let j = ep.upd.length - 1; j >= 0; j--) { const u = ep.upd[j]; Q[u.s][u.a] = u.old; n[u.s][u.a] = u.n - 1; }
+  for (let p = 0; p < st.pos && p < seq.length; p++) {
+    const e = seq[p];
+    if (e.k === "try") v.tries = e.i + 1;
+    if (e.k === "reward") v.rewards = e.i + 1;
+    if (e.k === "forced") v.forced = true;
+    if (e.k === "adjust") { const u = ep.upd[e.j]; Q[u.s][u.a] = u.neu; n[u.s][u.a] = u.n; v.adj = e.j + 1; }
+    v.cur = e;
+  }
+  return v;
+}
+function carsSvg(level, open) {
+  const per = [3, 6, 10][level], out = [];
+  const car = (x, y) => out.push('<rect x="' + x.toFixed(1) + '" y="' + y + '" width="15" height="8" rx="2" fill="var(--car)"/>');
+  if (!open) for (let k = 0; k < per; k++) { car(8 + k * (545 / per) + (k % 2 ? 9 : 0), 91); car(538 - k * (545 / per) - (k % 3 ? 7 : 0), 112); }
+  else { const q = [4, 8, 12][level]; for (let k = 0; k < q; k++) { car(222 - k * 19, 91); car(323 + k * 19, 112); } }
+  return out.join("");
+}
+function draw() {
+  const ep = st.ep, v = shown(), e = v.cur, seq = ep.idle ? [] : sequence(ep);
+  const atEnd = !!ep.done;
+  // header and buttons
+  $("count").textContent = (ep.idle ? "Between boats" : "Boat " + (st.boats + (ep.done ? 0 : 1))) + " · the table rests on " + st.boats + (st.boats === 1 ? " boat" : " boats");
+  $("next").textContent = atEnd ? "Next boat" : "Next step";
+  $("finish").disabled = atEnd;
+  // scene
+  let level = ep.idle ? 0 : ep.steps[0].s, open = false, passed = false, waited = 0, cost = "", costLim = false;
+  if (e && e.k === "try") { level = ep.steps[e.i].s; waited = ep.steps[e.i].t; }
+  if (e && e.k === "reward") { const s = ep.steps[e.i]; level = s.s; if (s.a === 0) { open = true; passed = true; waited = s.t; } else waited = s.t + 5; cost = "Cost of this step: " + s.cost + " veh·h"; }
+  if (e && e.k === "forced") { level = ep.forced.s; open = true; passed = true; waited = ep.forced.t; cost = "Cost of the opening: " + ep.forced.cost + " veh·h"; costLim = true; }
+  if (e && e.k === "adjust") { const lastS = ep.forced ? ep.forced.s : ep.steps[ep.steps.length - 1].s; level = lastS; passed = true; waited = -1; }
+  if (ep.idle) { passed = true; waited = -1; }
+  $("deck").setAttribute("opacity", open ? 0 : 1); $("open").setAttribute("opacity", open ? 1 : 0);
+  $("boat").setAttribute("transform", "translate(280 " + (passed ? 62 : 156) + ")");
+  $("cars").innerHTML = carsSvg(level, open);
+  $("status").innerHTML = '<span>Road traffic: <span class="chip s' + level + '">' + S[level].toLowerCase() + "</span></span>" +
+    (waited >= 0 ? "<span>The boat has waited " + waited + " min</span>" : "<span>The boat is through</span>") +
+    (cost ? '<span class="cost' + (costLim ? " lim" : "") + '">' + cost + "</span>" : "");
+  // the log of this boat
+  let rows = "";
+  for (let i = 0; i < v.tries; i++) {
+    const s = ep.steps[i], cur = e && (e.i === i || (e.k === "adjust" && ep.upd[e.j].i === i));
+    const u = ep.upd.find(x => x.i === i), seen = ep.upd.indexOf(u) < v.adj;
+    const how = seen ? (u.after > 0 ? s.cost + " + " + u.after + " = " : "") : "";
+    rows += '<tr class="' + (cur ? "now" : "") + '"><td>' + s.t + ' min</td><td><span class="chip s' + s.s + '">' + S[s.s].toLowerCase() + "</span></td><td>" + A[s.a] +
+      '<span class="tag">' + (s.explore ? "random draw" : "smallest in the row") + "</span></td>" +
+      '<td class="num">' + (i < v.rewards ? s.cost : "") + '</td><td class="num sum">' + (seen ? (how ? '<span class="how">' + how + "</span>" : "") + u.L : "") + "</td></tr>";
+  }
+  if (v.forced) rows += '<tr class="lim' + (e && e.k === "forced" ? " now" : "") + '"><td>' + ep.forced.t + ' min</td><td><span class="chip s' + ep.forced.s + '">' + S[ep.forced.s].toLowerCase() + '</span></td><td>Opens<span class="tag">the limit, not the table</span></td><td class="num">' + ep.forced.cost + '</td><td class="num"></td></tr>';
+  $("log").innerHTML = rows; $("logempty").style.display = rows ? "none" : "";
+  // the table
+  let curS = -1, curA = -1, flash = null;
+  if (e && (e.k === "try" || e.k === "reward")) { curS = ep.steps[e.i].s; curA = ep.steps[e.i].a; }
+  if (e && e.k === "adjust") { const u = ep.upd[e.j]; curS = u.s; curA = u.a; flash = u; }
+  $("qt").innerHTML = S.map((name, s) => {
+    const m = argmin(v.Q[s]);
+    return '<tr class="s' + s + (s === curS ? " cur" : "") + '"><th scope="row">' + name + "</th>" + [0, 1].map(a => {
+      const f = flash && s === curS && a === curA;
+      return '<td class="' + (a === m ? "min " : "") + (s === curS && a === curA ? "pick " : "") + (f ? "flash" : "") + '"><span class="v">' + fmt(v.Q[s][a]) + "</span>" +
+        (f ? '<span class="was">was ' + fmt(flash.old) + "</span>" : '<span class="n">' + v.n[s][a] + " tries</span>") + "</td>";
+    }).join("") + "</tr>";
+  }).join("");
+  // the story
+  let cap = "", math = "", ph = 0;
+  if (st.note) cap = st.note;
+  else if (!e) cap = "<b>A boat asks for the bridge.</b> The keeper can open now, or let the boat wait five minutes and look again. Opening makes the cars wait, and the busier the road, the longer the queue takes to clear. Waiting costs the boat time, and the road may get quieter or busier. " +
+    (st.boats === 0 ? "So far, waiting in very busy traffic went badly three times: the table says open now, in every row." : "The table holds what the keeper has learned so far.");
+  else if (e.k === "try") {
+    const s = ep.steps[e.i]; ph = 1;
+    cap = "<b>" + s.t + " min.</b> Road traffic: " + S[s.s].toLowerCase() + ". The smallest number in that row is " + A[s.greedy] + ". ";
+    cap += s.explore
+      ? "But the draw, " + s.u.toFixed(2) + ", is below ε = " + EPS + ": this time the keeper tries an action at random. " + (s.a === s.greedy ? "It happens to be the same one: <b>" + A[s.a] + "</b>." : "It is <b>" + A[s.a] + "</b>.")
+      : "The draw, " + s.u.toFixed(2) + ", is not below ε = " + EPS + ", so the keeper follows the table: <b>" + A[s.a] + "</b>.";
+  } else if (e.k === "reward") {
+    const s = ep.steps[e.i]; ph = 2;
+    cap = s.a === 1
+      ? "The boat waits five minutes. <b>Cost of this step: " + s.cost + " veh·h</b>, the time of the boat. Nothing in the table changes yet. In five minutes the keeper looks again."
+      : "The bridge opens and the cars wait until the queue is gone. <b>Cost of this step: " + s.cost + " veh·h.</b> The boat is through, so this was the last step. Nothing in the table has changed yet.";
+  } else if (e.k === "forced") {
+    ph = 2;
+    cap = '<span class="lim">The boat has waited 15 minutes: the limit.</span> The bridge opens, whatever the table says. Road traffic: ' + S[ep.forced.s].toLowerCase() + ". <b>Cost of the opening: " + ep.forced.cost + " veh·h.</b> That was the last step.";
+  } else if (e.k === "adjust") {
+    const u = ep.upd[e.j], s = ep.steps[u.i]; ph = 3;
+    cap = "<b>Look back at " + s.t + " min:</b> " + S[u.s].toLowerCase() + ", " + A[u.a] + ". From there to the end it cost " +
+      (u.after > 0 ? s.cost + " in that step and " + u.after + " after it: <b>" + u.L + "</b>" : "<b>" + u.L + "</b>") + ". The cell said " + fmt(u.old) + ". This is try " + u.n + " for this cell, so it moves 1/" + u.n + " of the way. ";
+    if (u.changed >= 0) cap += "<b>The smallest in the row " + S[u.s].toLowerCase() + " is now " + A[u.changed] + ": the control rule has changed.</b>";
+    else if (e.j === ep.upd.length - 1 && ep.upd.every(x => x.changed < 0)) cap += "The smallest in every row is the same as before: the control rule has not changed.";
+    math = fmt(u.old) + " + 1/" + u.n + " · (" + u.L + " − " + fmt(u.old) + ') = <span class="res">' + fmt(u.neu) + "</span>";
+  }
+  $("cap").innerHTML = cap; $("math").innerHTML = math;
+  [1, 2, 3].forEach(k => $("ph" + k).classList.toggle("on", k === ph));
+  $("gain").textContent = st.last ? "The last 100 boats cost " + st.last.mean.toFixed(1) + " veh·h per boat on average. Opening at once every time: about " + ALWAYS_OPEN.toFixed(0) + " on average." : "";
+}
+
+// ---- controls ----------------------------------------------------------
+function act(f) { if (f !== hundred && f !== finish) st.note = ""; f(); draw(); }
+$("next").addEventListener("click", () => act(step));
+$("finish").addEventListener("click", () => act(finish));
+$("hundred").addEventListener("click", () => act(hundred));
+$("reset").addEventListener("click", () => { st = fresh(); draw(); });
+addEventListener("keydown", ev => {
+  if (ev.key === "ArrowRight" || ev.key === "PageDown") { ev.preventDefault(); act(step); }
+});
+function start(saved) {
+  st = saved && saved.Q && saved.ep ? saved : fresh();
+  draw();
+}
+try { window.claude?.hot?.snapshot(() => st); } catch (err) {}
+if (window.claude?.hot?.ready) window.claude.hot.ready(start); else start(window.claude?.hot?.data ?? null);
+</script>
+</body>
+</html>
